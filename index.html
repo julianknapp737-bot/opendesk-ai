@@ -1,0 +1,268 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenDesk AI</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #10131b;
+  color: #f4f5f8;
+  font-family: Inter, Arial, sans-serif;
+}
+.app {
+  max-width: 850px;
+  margin: auto;
+  padding: 25px 18px;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #303440;
+  padding-bottom: 18px;
+}
+.logo { font-size: 21px; font-weight: 750; }
+.status { color: #83d6a2; font-size: 12px; }
+h1 { font-size: 30px; margin-top: 55px; }
+.subtitle { color: #9da5b5; }
+.settings {
+  margin: 20px 0;
+  padding: 15px;
+  border: 1px solid #303746;
+  border-radius: 12px;
+}
+label { display:block; font-size:13px; margin: 10px 0; }
+input, textarea, select {
+  width: 100%;
+  padding: 12px;
+  color: white;
+  background: #202633;
+  border: 1px solid #3a4353;
+  border-radius: 9px;
+  margin-top: 7px;
+}
+textarea { resize: vertical; min-height: 65px; }
+button {
+  border: 0;
+  border-radius: 9px;
+  padding: 12px 17px;
+  background: #dce5ff;
+  color: #171c29;
+  cursor: pointer;
+  font-weight: 650;
+}
+button:disabled { opacity: .5; cursor: wait; }
+.secondary {
+  background: #293142;
+  color: white;
+}
+#messages {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  margin: 22px 0;
+  flex: 1;
+}
+.message {
+  padding: 14px 16px;
+  border-radius: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.user { background: #293b5c; align-self: flex-end; max-width: 85%; }
+.assistant { background: #202633; align-self: flex-start; max-width: 95%; }
+.controls { display: flex; gap: 10px; }
+.controls input { flex: 1; margin: 0; }
+#progress { color: #a9b9d5; font-size: 13px; }
+footer { color: #8992a3; font-size: 11px; margin-top: 18px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="logo">✳ OpenDesk AI</div>
+    <div class="status" id="status">● Not initialized</div>
+  </header>
+
+  <h1>Your AI workspace.</h1>
+  <p class="subtitle">A customizable AI assistant running on your device.</p>
+
+  <section class="settings">
+    <label>
+      Choose an AI model
+      <select id="model"></select>
+    </label>
+    <button id="load">Load AI model</button>
+    <p id="progress">Choose a model to begin.</p>
+
+    <label>
+      Customize assistant instructions
+      <textarea id="instructions">You are a helpful, thoughtful, conversational AI assistant. Give clear explanations, acknowledge uncertainty, and respect safety and privacy. Adapt your tone to the user's preferences.</textarea>
+    </label>
+  </section>
+
+  <div id="messages">
+    <div class="message assistant">
+      Welcome to OpenDesk AI. Load a model to start chatting.
+    </div>
+  </div>
+
+  <div class="controls">
+    <input id="prompt" placeholder="Ask me anything..." disabled>
+    <button id="send" disabled>Send</button>
+  </div>
+  <button class="secondary" id="clear" style="margin-top:10px">
+    Clear conversation
+  </button>
+
+  <footer>
+    AI runs locally in your browser. Responses can be inaccurate.
+    Avoid entering sensitive personal information.
+  </footer>
+</div>
+
+<script type="module">
+import {
+  CreateMLCEngine,
+  prebuiltAppConfig
+} from "https://esm.sh/@mlc-ai/web-llm";
+
+const modelSelect = document.getElementById("model");
+const loadButton = document.getElementById("load");
+const sendButton = document.getElementById("send");
+const promptInput = document.getElementById("prompt");
+const messagesBox = document.getElementById("messages");
+const progress = document.getElementById("progress");
+const status = document.getElementById("status");
+
+let engine = null;
+let history = [];
+let busy = false;
+
+const models = prebuiltAppConfig.model_list || [];
+
+const smallModels = models.filter(m =>
+  /1B|1\.5B|2B|3B/i.test(m.model_id)
+);
+
+const choices = smallModels.length ? smallModels : models;
+
+choices.forEach(model => {
+  const option = document.createElement("option");
+  option.value = model.model_id;
+  option.textContent = model.model_id;
+  modelSelect.appendChild(option);
+});
+
+function addMessage(text, role) {
+  const div = document.createElement("div");
+  div.className = "message " + role;
+  div.textContent = text;
+  messagesBox.appendChild(div);
+  div.scrollIntoView({ behavior: "smooth", block: "end" });
+  return div;
+}
+
+loadButton.onclick = async () => {
+  if (!modelSelect.value) {
+    progress.textContent = "No compatible models were found.";
+    return;
+  }
+
+  loadButton.disabled = true;
+  status.textContent = "● Loading model";
+
+  try {
+    engine = await CreateMLCEngine(modelSelect.value, {
+      initProgressCallback: (report) => {
+        progress.textContent = report.text || "Loading...";
+      }
+    });
+
+    status.textContent = "● AI ready";
+    progress.textContent = "Model loaded. Start chatting!";
+    promptInput.disabled = false;
+    sendButton.disabled = false;
+    history = [];
+    addMessage("Your AI is ready. What would you like to discuss?", "assistant");
+  } catch (error) {
+    progress.textContent = "Could not load model: " + error.message;
+    status.textContent = "● Load failed";
+  } finally {
+    loadButton.disabled = false;
+  }
+};
+
+async function sendMessage() {
+  const question = promptInput.value.trim();
+  if (!question || !engine || busy) return;
+
+  busy = true;
+  sendButton.disabled = true;
+  promptInput.value = "";
+
+  addMessage(question, "user");
+
+  const systemPrompt =
+    "You are a helpful AI assistant. Be honest about uncertainty, " +
+    "protect privacy, and follow applicable safety boundaries.\n\n" +
+    "User's customization preferences: " +
+    document.getElementById("instructions").value;
+
+  const messages = [
+    { role: "system", content: systemPrompt },
+    ...history,
+    { role: "user", content: question }
+  ];
+
+  const responseBox = addMessage("Thinking...", "assistant");
+
+  try {
+    const result = await engine.chat.completions.create({
+      messages,
+      temperature: 0.7,
+      max_tokens: 700
+    });
+
+    const answer = result.choices[0].message.content;
+    responseBox.textContent = answer || "No response returned.";
+
+    history.push(
+      { role: "user", content: question },
+      { role: "assistant", content: answer }
+    );
+
+    // Keep recent conversation context manageable.
+    history = history.slice(-20);
+
+  } catch (error) {
+    responseBox.textContent = "Error: " + error.message;
+  } finally {
+    busy = false;
+    sendButton.disabled = false;
+    promptInput.focus();
+  }
+}
+
+sendButton.onclick = sendMessage;
+
+promptInput.addEventListener("keydown", event => {
+  if (event.key === "Enter") sendMessage();
+});
+
+document.getElementById("clear").onclick = () => {
+  history = [];
+  messagesBox.replaceChildren();
+  addMessage("Conversation cleared. What would you like to discuss?", "assistant");
+};
+</script>
+</body>
+</html>
